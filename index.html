@@ -1,0 +1,488 @@
+<html><head><base href="https://www.example.com">
+<style>
+  /* All existing CSS remains the same */
+  body {
+    font-family: Arial, sans-serif;
+    padding: 20px;
+    background: #18181B;
+    color: #EFEFF1;
+  }
+  .container {
+    max-width: 800px;
+    margin: 0 auto;
+  }
+  .twitch-chat {
+    background: #0E0E10;
+    border-radius: 8px;
+    padding: 20px;
+    height: 400px;
+    overflow-y: auto;
+    margin-bottom: 20px;
+    border: 1px solid #2D2D3F;
+  }
+  .message {
+    margin: 8px 0;
+    padding: 8px;
+    border-radius: 4px;
+  }
+  .user-message {
+    background: #1F1F23;
+  }
+  .bot-message {
+    background: #392E5C;
+  }
+  .controls {
+    background: #1F1F23;
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid #2D2D3F;
+    margin-bottom: 20px;
+  }
+  .download-section {
+    background: #2D2D3F;
+    padding: 20px;
+    border-radius: 8px;
+    margin-bottom: 20px;
+    display: none; /* Updated to be hidden by default */
+  }
+  .download-btn {
+    display: inline-block;
+    padding: 12px 24px;
+    background: #9147FF;
+    color: white;
+    text-decoration: none;
+    border-radius: 4px;
+    margin: 10px 0;
+  }
+  .download-btn:hover {
+    background: #772CE8;
+  }
+  input, button {
+    padding: 8px;
+    margin: 5px;
+    border-radius: 4px;
+    border: 1px solid #2D2D3F;
+    background: #18181B;
+    color: #EFEFF1;
+  }
+  button {
+    background: #9147FF;
+    border: none;
+    cursor: pointer;
+  }
+  button:hover {
+    background: #772CE8;
+  }
+  .status {
+    padding: 10px;
+    margin: 10px 0;
+    border-radius: 4px;
+  }
+  .connected {
+    background: #1F9E1F;
+  }
+  .disconnected {
+    background: #FF4747;
+  }
+  .volume-control {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 0;
+  }
+  .voice-settings {
+    margin: 10px 0;
+  }
+  .test-tts {
+    margin-top: 10px;
+  }
+  .settings-panel {
+    display: none;
+    margin-top: 10px;
+  }
+  .settings-panel.show {
+    display: block;
+  }
+  .settings-toggle {
+    width: 100%;
+    padding: 10px;
+    background: #2D2D3F;
+    border: none;
+    color: #EFEFF1;
+    text-align: left;
+    cursor: pointer;
+    border-radius: 4px;
+    margin-bottom: 5px;
+  }
+  .settings-toggle:hover {
+    background: #3D3D4F;
+  }
+  .settings-toggle::after {
+    content: '▼';
+    float: right;
+  }
+  .settings-toggle.active::after {
+    content: '▲';
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>&#x1f399;&#xfe0f; Twitch Chat TTS Reader</h1>
+
+  <div class="download-section">
+    <h2>&#x1f4e5; Download Project Files</h2>
+    <button id="downloadBtn" class="download-btn">
+      Download Project Files (.zip)
+    </button>
+  </div>
+
+  <div class="controls">
+    <button class="settings-toggle" onclick="toggleSettings()">Settings</button>
+    
+    <div class="settings-panel" id="settingsPanel">
+      <div>
+        <label>Channel Name:</label>
+        <input type="text" id="channel" value="Bonesdog" placeholder="Enter channel name">
+      </div>
+      <div>
+        <label>WebSocket Server:</label>  
+        <input type="text" id="wsServer" value="ws://localhost:8080" placeholder="WebSocket server address">
+      </div>
+      <div class="voice-settings">
+        <label>Voice:</label>
+        <select id="voiceSelect">
+          <!-- Will be populated with available voices -->
+        </select>
+      </div>
+      <div class="volume-control">
+        <label>Volume:</label>
+        <input type="range" id="volumeControl" min="0" max="1" step="0.1" value="0.5">
+        <span id="volumeValue">50%</span>
+      </div>
+      <button onclick="connectToServer()">Connect Bot</button>
+      <button onclick="disconnect()">Disconnect</button>
+    </div>
+
+    <button onclick="toggleTTS()" id="ttsToggle">Pause TTS</button>
+    <div class="test-tts">
+      <button onclick="testTTS()">Test TTS</button>
+    </div>
+  </div>
+
+  <div id="connectionStatus" class="status disconnected">
+    Disconnected
+  </div>
+
+  <div class="twitch-chat" id="chat">
+    <!-- Chat messages will appear here -->
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.7.1/jszip.min.js"></script>
+<script>let ws = null;
+let ttsEnabled = true;
+let speechSynth = window.speechSynthesis;
+let voices = [];
+let messageQueue = [];
+let isSpeaking = false;
+async function initializeSpeech() {
+  try {
+    await document.documentElement.requestFullscreen().catch(() => {});
+    document.exitFullscreen().catch(() => {});
+    const silence = new SpeechSynthesisUtterance('');
+    speechSynth.speak(silence);
+    populateVoiceList();
+  } catch (error) {
+    console.error('Speech initialization error:', error);
+  }
+}
+function testTTS() {
+  const testMessage = "This is a test message. If you can hear this, TTS is working correctly.";
+  speakMessage("System", testMessage);
+}
+function speakMessage(username, message) {
+  if (!ttsEnabled) return;
+  messageQueue.push({
+    username: username,
+    message: message
+  });
+  if (!isSpeaking) {
+    processMessageQueue();
+  }
+}
+function processMessageQueue() {
+  if (messageQueue.length === 0 || !ttsEnabled) {
+    isSpeaking = false;
+    return;
+  }
+  isSpeaking = true;
+  const {
+    username,
+    message
+  } = messageQueue[0];
+  speechSynth.cancel();
+  const utterance = new SpeechSynthesisUtterance(`${username} says: ${message}`);
+  const voiceSelect = document.getElementById('voiceSelect');
+  const volume = document.getElementById('volumeControl').value;
+  if (voices.length > 0) {
+    utterance.voice = voices[voiceSelect.value];
+  }
+  utterance.volume = volume;
+  utterance.rate = 1.0;
+  utterance.pitch = 1.0;
+  utterance.onend = () => {
+    messageQueue.shift();
+    processMessageQueue();
+  };
+  utterance.onerror = event => {
+    console.error('TTS Error:', event);
+    addMessage('System', 'TTS Error: Failed to speak message', true);
+    messageQueue.shift();
+    processMessageQueue();
+  };
+  speechSynth.speak(utterance);
+}
+function populateVoiceList() {
+  voices = speechSynth.getVoices();
+  const voiceSelect = document.getElementById('voiceSelect');
+  voiceSelect.innerHTML = '';
+  voices.forEach((voice, i) => {
+    const option = document.createElement('option');
+    option.value = i;
+    option.textContent = `${voice.name} (${voice.lang})`;
+    voiceSelect.appendChild(option);
+  });
+}
+if (speechSynth.onvoiceschanged !== undefined) {}
+document.getElementById('volumeControl').addEventListener('input', function (e) {
+  document.getElementById('volumeValue').textContent = `${Math.round(e.target.value * 100)}%`;
+});
+function toggleTTS() {
+  ttsEnabled = !ttsEnabled;
+  const ttsToggle = document.getElementById('ttsToggle');
+  ttsToggle.textContent = ttsEnabled ? 'Pause TTS' : 'Resume TTS';
+  if (!ttsEnabled) {
+    speechSynth.cancel();
+    isSpeaking = false;
+    messageQueue = [];
+  } else {
+    processMessageQueue();
+  }
+}
+function addMessage(username, message, isSystem = false) {
+  const chat = document.getElementById('chat');
+  const messageDiv = document.createElement('div');
+  messageDiv.className = `message ${isSystem ? 'bot-message' : 'user-message'}`;
+  messageDiv.innerHTML = `<strong>${username}:</strong> ${message}`;
+  chat.appendChild(messageDiv);
+  chat.scrollTop = chat.scrollHeight;
+  if (!isSystem) {
+    speakMessage(username, message);
+  }
+}
+function updateConnectionStatus(connected) {
+  const status = document.getElementById('connectionStatus');
+  const downloadSection = document.querySelector('.download-section');
+  status.className = `status ${connected ? 'connected' : 'disconnected'}`;
+  status.textContent = connected ? 'Connected' : 'Disconnected';
+  downloadSection.style.display = connected ? 'none' : 'block';
+}
+function disconnect() {
+  if (ws) {
+    ws.close();
+    ws = null;
+    updateConnectionStatus(false);
+    addMessage('System', 'Disconnected from server', true);
+    document.querySelector('.download-section').style.display = 'block';
+  }
+}
+function toggleSettings() {
+  const panel = document.getElementById('settingsPanel');
+  const toggle = document.querySelector('.settings-toggle');
+  const downloadSection = document.querySelector('.download-section');
+  panel.classList.toggle('show');
+  toggle.classList.toggle('active');
+  if (panel.classList.contains('show')) {
+    downloadSection.style.display = 'block';
+  } else if (ws) {
+    downloadSection.style.display = 'none';
+  }
+}
+const serverJS = `const WebSocket = require('ws');
+const tmi = require('tmi.js');
+const wss = new WebSocket.Server({ port: 8080 });
+
+let twitchClient = null;
+
+wss.on('connection', (ws) => {
+  console.log('Frontend connected');
+
+  ws.on('message', (message) => {
+    const data = JSON.parse(message);
+    
+    if (data.type === 'config') {
+      if (twitchClient) {
+        twitchClient.disconnect();
+      }
+
+      twitchClient = new tmi.Client({
+        channels: [data.channel]
+      });
+
+      twitchClient.connect().catch(console.error);
+
+      twitchClient.on('message', (channel, tags, message, self) => {
+        ws.send(JSON.stringify({
+          type: 'chat',
+          username: tags['display-name'],
+          message: message
+        }));
+      });
+
+      ws.send(JSON.stringify({
+        type: 'system',
+        message: \`Connected to channel: \${data.channel}\`
+      }));
+    }
+  });
+});
+
+console.log('WebSocket server running on port 8080');`;
+const packageJSON = `{
+  "name": "twitch-chat-tts",
+  "version": "1.0.0",
+  "main": "server.js",
+  "dependencies": {
+    "tmi.js": "^1.8.5",
+    "ws": "^8.2.3"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}`;
+const readmeMD = `# Twitch Chat TTS Reader
+
+## Setup Instructions
+
+1. Extract the ZIP file to a folder
+2. Open terminal/command prompt in the extracted folder
+3. Run \`npm install\` to install dependencies
+4. Run \`npm start\` to start the server
+5. The WebSocket server will start on port 8080
+6. Return to the web interface to connect to your bot
+
+## Requirements
+
+- Node.js installed on your computer
+- npm (Node Package Manager)
+- An internet connection
+- A modern web browser with TTS support
+
+## Usage
+
+1. Start the server using the instructions above
+2. In the web interface:
+   - Enter the Twitch channel name to join
+   - Select your preferred TTS voice
+   - Adjust the volume as needed
+3. Click "Connect Bot" to start listening to chat
+4. Use the Pause/Resume TTS button to control speech output
+
+## Troubleshooting
+
+- Make sure Node.js is installed
+- Check that port 8080 is available
+- Ensure the channel name is filled in
+- Check that your browser supports TTS
+- Check the terminal for any error messages`;
+document.getElementById('downloadBtn').addEventListener('click', async () => {
+  const zip = new JSZip();
+  zip.file('server.js', serverJS);
+  zip.file('package.json', packageJSON);
+  zip.file('README.md', readmeMD);
+  try {
+    const content = await zip.generateAsync({
+      type: 'blob',
+      compression: 'DEFLATE',
+      compressionOptions: {
+        level: 9
+      }
+    });
+    const downloadUrl = window.URL.createObjectURL(content);
+    const newTab = window.open(downloadUrl, '_blank');
+    if (newTab) {
+      newTab.onload = () => {
+        newTab.document.title = 'Downloading twitch-chat-tts.zip...';
+      };
+    }
+    const tempLink = document.createElement('a');
+    tempLink.href = downloadUrl;
+    tempLink.download = 'twitch-chat-tts.zip';
+    document.body.appendChild(tempLink);
+    tempLink.click();
+    setTimeout(() => {
+      document.body.removeChild(tempLink);
+      window.URL.revokeObjectURL(downloadUrl);
+    }, 100);
+  } catch (err) {
+    console.error('Failed to generate zip:', err);
+    alert('Failed to generate download. Please try again.');
+  }
+});
+function connectToServer() {
+  const channel = document.getElementById('channel').value.toLowerCase();
+  const wsServer = document.getElementById('wsServer').value;
+  if (!channel) {
+    alert('Please enter a channel name!');
+    return;
+  }
+  if (ws) {
+    ws.close();
+  }
+  ws = new WebSocket(wsServer);
+  ws.onopen = () => {
+    updateConnectionStatus(true);
+    addMessage('System', 'Connected to server', true);
+    ws.send(JSON.stringify({
+      type: 'config',
+      channel
+    }));
+  };
+  ws.onmessage = event => {
+    const data = JSON.parse(event.data);
+    switch (data.type) {
+      case 'chat':
+        addMessage(data.username, data.message);
+        break;
+      case 'system':
+        addMessage('System', data.message, true);
+        break;
+    }
+  };
+  ws.onclose = () => {
+    updateConnectionStatus(false);
+    addMessage('System', 'Disconnected from server', true);
+    ws = null;
+  };
+  ws.onerror = error => {
+    console.error('WebSocket error:', error);
+    addMessage('System', 'Failed to connect to server! Make sure the server is running.', true);
+    updateConnectionStatus(false);
+  };
+}
+window.addEventListener('load', () => {
+  initializeSpeech();
+  populateVoiceList();
+  try {
+    connectToServer();
+  } catch (err) {
+    console.error('Failed to auto-connect:', err);
+    document.querySelector('.download-section').style.display = 'block';
+  }
+  if (!ws) {
+    document.querySelector('.download-section').style.display = 'block';
+  }
+});</script>
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c7c0f484497ecbca7046644da1771523124516" integrity="sha512-8DS7rgIrAmghBFwoOTujcf6D9rXvH8xm8JQ1Ja01h9QX8EzXldiszufYa4IFfKdLUKTTrnSFXLDkUEOTrZQ8Qg==" data-cf-beacon='{"version":"2024.11.0","token":"4c6229722a6346bc8eb5cb0e5eae5d41","server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+</body></html>
